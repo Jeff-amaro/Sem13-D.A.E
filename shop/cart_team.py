@@ -39,55 +39,95 @@ class Cart:
 
     # --- lines ---
     def add(self, sku, qty=1):
-        """TODO: qty is an int >= 1 (InvalidQuantity); the sku exists (UnknownProduct);
-        what is already in the cart plus qty must not exceed the stock (OutOfStock, cart unchanged)."""
-        raise NotImplementedError("TODO: add")
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+            raise InvalidQuantity(f"Invalid quantity: {qty!r}")
+        product = self._catalog.get(sku)
+        if product is None:
+            raise UnknownProduct(f"Unknown product: {sku!r}")
+        current = self._qty.get(sku, 0)
+        if current + qty > product.stock:
+            raise OutOfStock(f"{sku}: requested {current + qty}, stock {product.stock}")
+        self._qty[sku] = current + qty
 
     def remove(self, sku, qty=None):
-        """TODO: qty=None removes the whole line; otherwise subtract qty and drop the line when it
-        reaches zero. A sku that is not in the cart is UnknownProduct. Never leave a negative quantity."""
-        raise NotImplementedError("TODO: remove")
+        if sku not in self._qty:
+            raise UnknownProduct(f"Unknown product in cart: {sku!r}")
+        if qty is None:
+            del self._qty[sku]
+            return
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+            raise InvalidQuantity(f"Invalid quantity: {qty!r}")
+        new_qty = self._qty[sku] - qty
+        if new_qty <= 0:
+            del self._qty[sku]
+        else:
+            self._qty[sku] = new_qty
 
     def qty_of(self, sku):
         return self._qty.get(sku, 0)
 
     def lines(self):
-        """TODO: one Line(sku, name, unit_price, qty) per sku, in insertion order, price from the catalog."""
-        raise NotImplementedError("TODO: lines")
+        result = []
+        for sku, qty in self._qty.items():
+            product = self._catalog[sku]
+            result.append(Line(sku, product.name, product.price, qty))
+        return result
 
     # --- coupon and totals ---
     def apply_coupon(self, code):
-        """TODO: code without spaces and in upper case; unknown -> InvalidCoupon. One coupon per cart:
-        applying again (the same or another) REPLACES it."""
-        raise NotImplementedError("TODO: apply_coupon")
+        code = (code or "").strip().upper()
+        if code not in COUPONS:
+            raise InvalidCoupon(f"Unknown coupon: {code!r}")
+        self._coupon = code
 
     def subtotal(self):
-        """TODO: sum of price * qty, rounded to cents (Decimal)."""
-        raise NotImplementedError("TODO: subtotal")
+        raw = sum((line.unit_price * line.qty for line in self.lines()), Decimal("0"))
+        return money(raw)
 
     def discount(self):
-        """TODO: percent coupon = subtotal * pct / 100 rounded half up; fixed coupon = the amount, but
-        never more than the subtotal; no coupon = Decimal('0.00')."""
-        raise NotImplementedError("TODO: discount")
+        if self._coupon is None:
+            return Decimal("0.00")
+        kind, amount = COUPONS[self._coupon]
+        sub = self.subtotal()
+        if kind == "percent":
+            return money(sub * amount / 100)
+        return min(amount, sub)
 
     def igv(self):
-        """TODO: 18 % of (subtotal - discount), rounded half up."""
-        raise NotImplementedError("TODO: igv")
+        base = self.subtotal() - self.discount()
+        return money(base * IGV_RATE)
 
     def total(self):
-        """TODO: (subtotal - discount) + igv."""
-        raise NotImplementedError("TODO: total")
+        base = self.subtotal() - self.discount()
+        return money(base) + self.igv()
 
     def summary(self):
-        """TODO: the dict the API returns. Keys: lines (list of dicts with sku, name, unit_price,
-        qty, line_total as 2-decimal strings), coupon, subtotal, discount, igv, total (strings via fmt)."""
-        raise NotImplementedError("TODO: summary")
+        return {
+            "lines": [
+                {"sku": l.sku, "name": l.name, "unit_price": fmt(l.unit_price), "qty": l.qty,
+                 "line_total": fmt(l.total)}
+                for l in self.lines()
+            ],
+            "coupon": self._coupon,
+            "subtotal": fmt(self.subtotal()),
+            "discount": fmt(self.discount()),
+            "igv": fmt(self.igv()),
+            "total": fmt(self.total()),
+        }
 
     # --- checkout ---
     def checkout(self):
-        """TODO: empty cart -> CartError; stock is checked AGAIN (OutOfStock); on success the catalog stock
-        goes down by what was bought, the cart is emptied and the summary of the order is returned."""
-        raise NotImplementedError("TODO: checkout")
+        if not self._qty:
+            raise CartError("The cart is empty")
+        for sku, qty in self._qty.items():
+            if qty > self._catalog[sku].stock:
+                raise OutOfStock(f"{sku}: requested {qty}, stock {self._catalog[sku].stock}")
+        order = self.summary()
+        for sku, qty in self._qty.items():
+            self._catalog[sku].stock -= qty
+        self._qty = {}
+        self._coupon = None
+        return order
 
 
 def add_from_payload(cart, payload):
