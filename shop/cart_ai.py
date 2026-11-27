@@ -1,5 +1,5 @@
 """Shopping cart written by an AI assistant (version under review)."""
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from shop.domain import (
     COUPONS,
@@ -11,11 +11,11 @@ from shop.domain import (
     UnknownProduct,
 )
 
-IGV = 0.18
+IGV = Decimal("0.18")
 
 
 def _money(value):
-    return Decimal(str(round(value, 2)))
+    return Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 def _check_qty(qty):
@@ -81,17 +81,17 @@ class Cart:
         self._coupons = [code]
 
     def _subtotal(self):
-        return sum(float(l.unit_price) * l.qty for l in self.lines())
+        return sum((l.unit_price * l.qty for l in self.lines()), Decimal("0"))
 
     def _discount(self):
         subtotal = self._subtotal()
-        total_discount = 0.0
+        total_discount = Decimal("0")
         for code in self._coupons:
             kind, amount = COUPONS[code]
             if kind == "percent":
-                total_discount += subtotal * float(amount) / 100
+                total_discount += subtotal * amount / 100
             else:
-                total_discount += min(float(amount), subtotal)
+                total_discount += min(amount, subtotal)
         return total_discount
 
     def subtotal(self):
@@ -101,10 +101,11 @@ class Cart:
         return _money(self._discount())
 
     def igv(self):
-        return _money((self._subtotal() - self._discount()) * IGV)
+        base = self.subtotal() - self.discount()
+        return _money(base * IGV)
 
     def total(self):
-        base = self._subtotal() - self._discount()
+        base = self.subtotal() - self.discount()
         return _money(base) + self.igv()
 
     def summary(self):
@@ -124,6 +125,9 @@ class Cart:
     def checkout(self):
         if not self._qty:
             raise CartError("El carrito está vacío")
+        for sku, qty in self._qty.items():
+            if qty > self._catalog[sku].stock:
+                raise OutOfStock(f"{sku}: pides {qty} y quedan {self._catalog[sku].stock}")
         order = self.summary()
         for sku, qty in self._qty.items():
             self._catalog[sku].stock -= qty
