@@ -47,7 +47,7 @@ class Cart:
         product = self._catalog.get(sku)
         if product is None:
             raise UnknownProduct(f"No existe el producto {sku!r}")
-        if qty > product.stock:
+        if self._qty.get(sku, 0) + qty > product.stock:
             raise OutOfStock(f"{sku}: pides {qty} y quedan {product.stock}")
         self._qty[sku] = self._qty.get(sku, 0) + qty
         self._prices[sku] = Decimal(str(price)) if price is not None else product.price
